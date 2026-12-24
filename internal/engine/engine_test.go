@@ -482,6 +482,84 @@ func TestMasonUsesTheChosenNeovim(t *testing.T) {
 	}
 }
 
+// A failed Mason download explains itself with Mason's log, which Neovim 0.13 keeps in
+// a different folder than 0.12.
+func TestMasonFailureShowsItsLog(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses a POSIX shell script as a stand-in executable")
+	}
+	for name, folder := range map[string]string{"0.12": "nvim", "0.13": "nvim/logs"} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			fake := filepath.Join(dir, "nvim")
+			script := "#!/bin/sh\nmkdir -p \"$XDG_STATE_HOME/" + folder + "\"\necho 'the reason it failed' > \"$XDG_STATE_HOME/" + folder + "/mason.log\"\nexit 1\n"
+			if err := os.WriteFile(fake, []byte(script), 0755); err != nil {
+				t.Fatal(err)
+			}
+			err := installMason(context.Background(), dir, filepath.Join(dir, "mason"), fake, "stylua")
+			if err == nil || !strings.Contains(err.Error(), "the reason it failed") {
+				t.Fatalf("the failure does not show Mason's log: %v", err)
+			}
+		})
+	}
+}
+
+// Parsers compile inside Neovim, so a retry needs it even when they are all that failed.
+func TestRetryFindsNeovimForParsersAlone(t *testing.T) {
+	fake, marker := fakeNeovim(t)
+	root := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(root, "config"))
+	t.Setenv("XDG_DATA_HOME", filepath.Join(root, "data"))
+	target := filepath.Join(root, "config", "nvim")
+	s, err := LoadCatalog().Profile(NewState(), "rich-ide")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Values["syntax.engine"] = "nvim-treesitter"
+	p, err := BuildPlan(context.Background(), target, s, fake, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = Apply(context.Background(), p, ApplyOptions{Neovim: fake}); err != nil {
+		t.Fatal(err)
+	}
+	actions, err := Actions(s, target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var prior []ActionResult
+	for _, a := range actions {
+		r := ActionResult{Action: a, Status: "installed"}
+		if a.Kind == "parsers" {
+			r.Status = "failed"
+			plugin := filepath.Join(filepath.Dir(a.Destination), "plugins", "nvim-treesitter", "lua", "nvim-treesitter")
+			if err = os.MkdirAll(plugin, 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err = os.WriteFile(filepath.Join(plugin, "install.lua"), nil, 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		prior = append(prior, r)
+	}
+	if err = AtomicWrite(filepath.Join(target, ".shoshinvim", "acquisition.json"), JSON(prior), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Remove(marker); err != nil {
+		t.Fatal(err)
+	}
+	results, err := Retry(context.Background(), target, fake, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(results) != 1 || results[0].Action.Kind != "parsers" || results[0].Status != "installed" {
+		t.Fatalf("%+v", results)
+	}
+	if b, err := os.ReadFile(marker); err != nil || !strings.Contains(string(b), "parsers.lua") {
+		t.Fatalf("the parsers were not compiled in the chosen Neovim: %q %v", b, err)
+	}
+}
+
 // commit adds an empty commit to the repository in dir, creating it, and returns the commit.
 func commit(t *testing.T, dir, message string) string {
 	t.Helper()
