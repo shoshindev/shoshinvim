@@ -215,7 +215,12 @@ vim.cmd('qa!')
 	cmd.Env = isolatedEnv(tmp)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
-		if log, e := os.ReadFile(filepath.Join(tmp, "state", "nvim", "mason.log")); e == nil {
+		// Neovim 0.13 keeps logs in a folder of their own; 0.12 keeps them beside its state.
+		log, e := os.ReadFile(filepath.Join(tmp, "state", "nvim", "logs", "mason.log"))
+		if e != nil {
+			log, e = os.ReadFile(filepath.Join(tmp, "state", "nvim", "mason.log"))
+		}
+		if e == nil {
 			if len(log) > 6000 {
 				log = log[len(log)-6000:]
 			}
@@ -381,7 +386,7 @@ func Retry(ctx context.Context, target, bin string, progress func(string)) ([]Ac
 	}
 	nvim := ""
 	for _, a := range failed {
-		if a.Kind == "mason" {
+		if a.Kind == "mason" || a.Kind == "parsers" { // Both run inside Neovim.
 			if nvim, _, err = Neovim(ctx, bin); err != nil {
 				return nil, err
 			}
