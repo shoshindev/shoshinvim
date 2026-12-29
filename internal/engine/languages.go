@@ -28,11 +28,14 @@ type Language struct {
 // Lua fields only the plugin-free recipe needs (nvim-lspconfig has its own); Always holds
 // ShoshinVim's additions used with either provider.
 type LanguageServer struct {
-	Name      string   `json:"name"`
-	Command   string   `json:"command"`
-	Args      []string `json:"args,omitempty"`
-	Package   string   `json:"package,omitempty"` // Mason package; empty when Mason has none.
-	Needs     []string `json:"needs,omitempty"`   // Runtimes the server needs, such as node.
+	Name    string   `json:"name"`
+	Command string   `json:"command"`
+	Args    []string `json:"args,omitempty"`
+	Package string   `json:"package,omitempty"` // Mason package; empty when Mason has none.
+	// Fallback is the package version to install when the one Mason's registry lists fails.
+	// It must be one the registry's current download address still serves.
+	Fallback  string   `json:"fallback,omitempty"`
+	Needs     []string `json:"needs,omitempty"` // Runtimes the server needs, such as node.
 	Filetypes []string `json:"filetypes"`
 	Roots     []string `json:"roots,omitempty"`
 	Basic     string   `json:"basic,omitempty"`
@@ -224,6 +227,17 @@ func languagePackages(s State) map[string]bool {
 		}
 	}
 	return pkgs
+}
+
+// fallbackVersion is the version to install when the one Mason's registry lists for a
+// language server's package fails, or "" when there is none.
+func fallbackVersion(pkg string) string {
+	for _, l := range Languages() {
+		if l.Server.Package == pkg {
+			return l.Server.Fallback
+		}
+	}
+	return ""
 }
 
 // MasonProvides names the programs Mason downloads for a state, so reviews list only

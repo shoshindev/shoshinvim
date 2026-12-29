@@ -682,6 +682,9 @@ assert(vim.lsp.config.lua_ls.settings.Lua.workspace.library[1] == vim.env.VIMRUN
 					if err != nil {
 						t.Fatalf("download %s: %v", a.ID, err)
 					}
+					if a.Kind == "mason" && note != "" {
+						t.Logf("%s: %s", a.ID, note)
+					}
 					if a.ID == "lazy" && earlier && note == "" {
 						t.Fatal("lazy.nvim was downloaded again instead of moved from its earlier folder")
 					}

@@ -107,7 +107,7 @@ To undo a save, open **Recovery & history** from the `/` menu. It lists every sa
 
 Each plugin is pinned to an exact commit in ShoshinVim's catalog, and ShoshinVim downloads that commit. lazy.nvim loads the plugins when they're needed, but ShoshinVim sets it up not to install or update anything, so `:Lazy update` leaves them as they are.
 
-Mason installs language tools, such as language servers and formatters, at the versions its registry lists when you approve the download.
+Mason installs language tools, such as language servers and formatters, at the versions its registry lists when you approve the download. If the Java language server's listed version can't be installed, ShoshinVim installs an earlier one that can and says so.
 
 `shoshinvim update` updates only ShoshinVim itself. It doesn't change your configuration, plugins or tools. ShoshinVim can't move plugins to newer commits yet.
 
