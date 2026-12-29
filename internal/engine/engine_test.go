@@ -496,9 +496,65 @@ func TestMasonFailureShowsItsLog(t *testing.T) {
 			if err := os.WriteFile(fake, []byte(script), 0755); err != nil {
 				t.Fatal(err)
 			}
-			err := installMason(context.Background(), dir, filepath.Join(dir, "mason"), fake, "stylua")
+			_, err := installMason(context.Background(), dir, filepath.Join(dir, "mason"), fake, "stylua")
 			if err == nil || !strings.Contains(err.Error(), "the reason it failed") {
 				t.Fatalf("the failure does not show Mason's log: %v", err)
+			}
+		})
+	}
+}
+
+// Mason's registry listed a jdtls 1.64.0 file that never existed, so Java falls back to a
+// version that does. A stand-in Mason in real Neovim plays the registry here.
+func TestMasonFallbackVersion(t *testing.T) {
+	nvim, err := exec.LookPath("nvim")
+	if err != nil {
+		t.Skip("Neovim not installed")
+	}
+	fallback := fallbackVersion("jdtls")
+	if fallback == "" {
+		t.Fatal("jdtls has no fallback version")
+	}
+	for _, c := range []struct{ name, pkg, works, tried, note, fails string }{
+		{"the listed version works", "jdtls", "listed", "listed", "", ""},
+		{"only the fallback works", "jdtls", fallback, "listed " + fallback, fallback, ""},
+		{"neither works", "jdtls", "none", "listed " + fallback, "", "Package install failed"},
+		{"no fallback to try", "stylua", "none", "listed", "", "Package install failed"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			base := t.TempDir()
+			tried := filepath.Join(base, "tried")
+			// Like Mason, install refuses to start while another install of the package runs,
+			// and calls back only after that one is over.
+			registry := `local pkg, busy = {}, false
+function pkg:is_installed() return false end
+function pkg:install(opts, callback)
+  assert(not busy, 'Package is already installing.')
+  busy = true
+  local version = opts.version or 'listed'
+  vim.fn.writefile({ version }, ` + LuaString(tried) + `, 'a')
+  vim.defer_fn(function() busy = false; callback(version == ` + LuaString(c.works) + `) end, 10)
+end
+return { has_package = function() return true end, get_package = function() return pkg end }`
+			lua := filepath.Join(base, "plugins", "mason", "lua")
+			if err := os.MkdirAll(lua, 0700); err != nil {
+				t.Fatal(err)
+			}
+			for name, content := range map[string]string{"mason.lua": "return { setup = function() end }", "mason-registry.lua": registry} {
+				if err := os.WriteFile(filepath.Join(lua, name), []byte(content), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			note, err := installMason(context.Background(), base, filepath.Join(base, "mason"), nvim, c.pkg)
+			if c.fails == "" && err != nil || c.fails != "" && (err == nil || !strings.Contains(err.Error(), c.fails)) {
+				t.Fatalf("error %v, want %q", err, c.fails)
+			}
+			if (note != "") != (c.note != "") || !strings.Contains(note, c.note) {
+				t.Fatalf("note %q, want it to name %q", note, c.note)
+			}
+			b, _ := os.ReadFile(tried)
+			if got := strings.Join(strings.Fields(string(b)), " "); got != c.tried {
+				t.Fatalf("tried %q, want %q", got, c.tried)
 			}
 		})
 	}

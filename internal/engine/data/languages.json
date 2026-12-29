@@ -576,6 +576,7 @@
       "name": "jdtls",
       "command": "jdtls",
       "package": "jdtls",
+      "fallback": "v1.63.0",
       "needs": [
         "java"
       ],

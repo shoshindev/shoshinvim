@@ -173,30 +173,49 @@ func acquire(ctx context.Context, base, nvim string, a Action) (string, error) {
 	if nvim == "" {
 		return "", fmt.Errorf("Mason needs a verified Neovim")
 	}
-	return "", installMason(ctx, base, dest, nvim, a.Package)
+	return installMason(ctx, base, dest, nvim, a.Package)
 }
 
-// installMason installs one Mason package with the pinned mason.nvim inside nvim.
-func installMason(ctx context.Context, base, dest, nvim, pkg string) error {
+// installMason installs one Mason package with the pinned mason.nvim inside nvim. When
+// the version Mason's registry lists fails and the package has a fallback version, it
+// installs that one instead and says so in the note it returns.
+func installMason(ctx context.Context, base, dest, nvim, pkg string) (string, error) {
 	tmp, err := os.MkdirTemp("", "shoshinvim-mason-")
 	if err != nil {
-		return err
+		return "", err
 	}
 	defer os.RemoveAll(tmp)
 	masonPath := filepath.Join(base, "plugins", "mason")
+	fallback := fallbackVersion(pkg)
+	usedFallback := filepath.Join(tmp, "used-fallback")
 	script := fmt.Sprintf(`vim.fn.mkdir(vim.fn.stdpath('log'), 'p')
 vim.opt.rtp:prepend(%s)
 require('mason').setup({ install_root_dir = %s })
 local registry = require('mason-registry')
 local finished, failure = false, nil
+local fallback, used_fallback = %s, %s
 local function install(ok)
   local worked, err = xpcall(function()
   if not ok then failure = 'Registry refresh failed'; finished = true; return end
   local valid, pkg = pcall(registry.get_package, %s)
   if not valid then failure = tostring(pkg); finished = true; return end
   if pkg:is_installed() then finished = true; return end
-  local handle = pkg:install()
-  handle:once('closed', function() if not pkg:is_installed() then failure = 'Package install failed; inspect Mason logs' end; finished = true end)
+  -- Mason calls back once it has released its lock, so another version can start then.
+  local function done(success)
+    if success then finished = true; return end
+    if fallback ~= '' then
+      local version = fallback
+      fallback = ''
+      local started, reason = pcall(pkg.install, pkg, { version = version }, vim.schedule_wrap(function(ok)
+        if ok then vim.fn.writefile({ version }, used_fallback) end
+        done(ok)
+      end))
+      if not started then failure = tostring(reason); finished = true end
+      return
+    end
+    failure = 'Package install failed; inspect Mason logs'; finished = true
+  end
+  pkg:install({}, vim.schedule_wrap(done))
   end, debug.traceback)
   if not worked then failure = tostring(err); finished = true end
 end
@@ -204,10 +223,10 @@ if registry.has_package(%s) then install(true) else registry.refresh(install) en
 if not vim.wait(240000, function() return finished end, 100) then failure = 'Package installation timed out' end
 if failure then io.stderr:write(failure); vim.cmd('cquit 1') end
 vim.cmd('qa!')
-`, LuaString(masonPath), LuaString(dest), LuaString(pkg), LuaString(pkg))
+`, LuaString(masonPath), LuaString(dest), LuaString(fallback), LuaString(usedFallback), LuaString(pkg), LuaString(pkg))
 	p := filepath.Join(tmp, "install.lua")
 	if err = os.WriteFile(p, []byte(script), 0600); err != nil {
-		return err
+		return "", err
 	}
 	cmd := exec.CommandContext(ctx, nvim, "--clean", "--headless", "-i", "NONE", "-n", "-l", p)
 	boundProcess(cmd)
@@ -226,9 +245,12 @@ vim.cmd('qa!')
 			}
 			out = append(out, log...)
 		}
-		return fmt.Errorf("Mason: %w: %s", err, out)
+		return "", fmt.Errorf("Mason: %w: %s", err, out)
 	}
-	return nil
+	if _, err := os.Stat(usedFallback); err == nil {
+		return "version " + fallback + ", because the one Mason's registry lists could not be installed", nil
+	}
+	return "", nil
 }
 
 // compileParsers installs Tree-sitter parsers with the pinned nvim-treesitter inside the
